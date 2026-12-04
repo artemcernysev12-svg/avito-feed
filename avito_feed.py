@@ -44,6 +44,16 @@ STERL = datetime.timezone(datetime.timedelta(hours=5))          # Стерлит
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
           "ноября", "декабря"]
 MAX_DESC = 7500                                                   # предел описания Авито (символов)
+KORONA_FIRST_BATCH = {
+    "KOR-SMART-RELAX": "03194-00048883",
+    "KOR-SMART-RELAX-1000": "03194-00048713",
+    "KOR-ERGO-MEMORY": None,
+    "KOR-ERGO-STRONG": None,
+    "KOR-ERGO-TIN": None,
+    "KOR-LUXOR": None,
+    "KOR-HAVEN": None,
+    "KOR-RIVIERA-2": None,
+}
 
 # ----- тексты (утверждены заказчиком 21.10.2026) -----
 def T_STOCK(fri):
@@ -247,6 +257,24 @@ def new_desc(old, lines):
     return insert_block(t, block)
 
 
+def describe_korona_new(key, avito_id, old, stock, friday):
+    """Use the normal stock phrases while the listings acquire marketplace/site IDs."""
+    rec = MATTRESS.get(avito_id)
+    if rec:
+        sizes, all_sizes = mattress_sizes(rec, stock)
+        lines = T_MATTRESS(sizes, friday, len(sizes) == len(all_sizes)) if sizes else T_ORDER
+    else:
+        article = KORONA_FIRST_BATCH[key]
+        sizes = ["160×200"] if article and K.stock_by_art(article, stock) > 0 else []
+        lines = T_MATTRESS(sizes, friday, False) if sizes else T_ORDER
+    anchor = re.search(r"</p>\s*(?=<p>Для кого:)", old)
+    if not anchor:
+        raise ValueError(f"{key}: нет места для блока наличия перед «Для кого»")
+    block = f"<p><strong>{lines[0]}</strong><br> {lines[1]}<br> {lines[2]}</p>"
+    pos = anchor.end()
+    return ("В наличии" if sizes else "Под заказ"), old[:pos] + block + " " + old[pos:]
+
+
 NEW_PACK = re.compile(r"Нов\w*,?\s+в\s+разобранном", re.I)
 
 
@@ -306,13 +334,18 @@ def main():
         ct = h.index("Название объявления") + 1
         for r in range(5, ws.max_row + 1):
             n = str(ws.cell(r, cn).value or "").strip()
-            if not n:
+            key = str(ws.cell(r, 1).value or "").strip()
+            if not n and key not in KORONA_FIRST_BATCH:
                 continue
             total += 1
             old = ws.cell(r, cd).value
-            av, lines, why = decide(n, ws.cell(r, ca).value, M, stock, fri)
-            lines = T_STOCK(fri) if lines == "STOCK" else T_KIT(fri) if lines == "KIT" else lines
-            d = new_desc(old, lines)
+            if key in KORONA_FIRST_BATCH:
+                av, d = describe_korona_new(key, n, old, stock, fri)
+                why = "матрас Корона: " + av.lower()
+            else:
+                av, lines, why = decide(n, ws.cell(r, ca).value, M, stock, fri)
+                lines = T_STOCK(fri) if lines == "STOCK" else T_KIT(fri) if lines == "KIT" else lines
+                d = new_desc(old, lines)
             if len(d) > MAX_DESC:                           # не влезает — без нашего блока, только чистка
                 long_.append(n)
                 d = new_desc(old, None)
